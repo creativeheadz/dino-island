@@ -1,0 +1,58 @@
+name: Release Builds
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux-appimage:
+    name: Linux x86_64 AppImage (Ubuntu 22.04 / Linux Mint Compatible)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            squashfs-tools curl
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build AppImage
+        run: ./scripts/build-appimage.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: dist/Dino-Island-x86_64.AppImage
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux-appimage]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            artifacts/linux-packages/* \
+            --repo "${{ github.repository }}" \
+            --latest \
+            --title "Dino Island ${GITHUB_REF_NAME}" \
+            --notes "Prebuilt Linux AppImage (Ubuntu 22.04 / Linux Mint compatible, with all spoken dinosaur voices bundled). Run \`chmod +x Dino-Island-x86_64.AppImage && ./Dino-Island-x86_64.AppImage\`."

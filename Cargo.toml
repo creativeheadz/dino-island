@@ -1,0 +1,45 @@
+[package]
+name = "dino_island"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Andrei"]
+description = "Dino Island — a joyful, kid-friendly 3D prehistoric playground with playable dinosaurs, exploding volcanoes, and UK Year 1 learning moments."
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rand = "0.8"
+lewton = "0.10"
+bevy = { version = "0.19.0", default-features = false, features = [
+    "default_app",
+    "std",
+    "bevy_winit",
+    "bevy_clipboard",
+    "default_font",
+    "multi_threaded",
+    "webgl2",
+    "x11",
+    "wayland",
+    "custom_cursor",
+    "sysinfo_plugin",
+    "2d_bevy_render",
+    "3d_bevy_render",
+    "ui_api",
+    "ui_bevy_render",
+    "bevy_ui_widgets",
+    "scene",
+    "picking",
+] }
+bevy_egui = "0.42.0"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

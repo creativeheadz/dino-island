@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38b6ff"/>
+      <stop offset="100%" stop-color="#87e0ff"/>
+    </linearGradient>
+    <linearGradient id="lava" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe14d"/>
+      <stop offset="100%" stop-color="#ff4b1f"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="44" fill="url(#sky)"/>
+  <!-- Mount Boom Volcano -->
+  <polygon points="118,176 176,72 234,176" fill="#463b42"/>
+  <polygon points="164,94 176,72 188,94" fill="url(#lava)"/>
+  <circle cx="176" cy="54" r="14" fill="#fff3c4" opacity="0.85"/>
+  <circle cx="195" cy="40" r="10" fill="#ffe14d"/>
+  <!-- Island Grass -->
+  <ellipse cx="128" cy="204" rx="114" ry="44" fill="#43b549"/>
+  <!-- Cute Friendly T-Rex Silhouette -->
+  <ellipse cx="94" cy="166" rx="34" ry="26" fill="#2fa338"/>
+  <rect x="74" y="182" width="14" height="28" rx="6" fill="#2fa338"/>
+  <rect x="98" y="182" width="14" height="28" rx="6" fill="#2fa338"/>
+  <polygon points="62,166 26,184 66,182" fill="#2fa338"/>
+  <!-- T-Rex Head & Smile -->
+  <rect x="102" y="108" width="54" height="36" rx="12" fill="#2fa338"/>
+  <rect x="116" y="136" width="38" height="12" rx="5" fill="#d9e87a"/>
+  <circle cx="122" cy="120" r="7" fill="#ffffff"/>
+  <circle cx="124" cy="120" r="3.5" fill="#101814"/>
+  <!-- Tiny Cute Arms -->
+  <rect x="118" y="158" width="14" height="7" rx="3" fill="#2fa338"/>
+</svg>

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Dino Island
+Comment=A 3D prehistoric dinosaur playground with erupting volcanoes and UK Year 1 learning fun
+Exec=dino-island
+Icon=dino-island
+Categories=Game;Education;KidsGame;
+Terminal=false
