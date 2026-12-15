@@ -10,7 +10,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const SAMPLE_RATE: u32 = 44100;
-const CHUNK_FRAMES: usize = 1024;
+/// Frames mixed per write. Small, so a roar starts within a few milliseconds of the key press.
+const CHUNK_FRAMES: usize = 256;
+/// Most audio we let wait in the pipe to the sink process (about 46 ms). Left to itself the
+/// mixer fills the whole 64 KB pipe, and every sound then plays a third of a second late.
+#[cfg(target_os = "linux")]
+const MAX_QUEUED_BYTES: usize = 2048 * 4;
+/// A voice line that is cut short fades out over this many samples (30 ms) instead of clicking.
+const VOICE_FADE_SAMPLES: usize = (SAMPLE_RATE as usize * 30) / 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SoundFx {
@@ -117,6 +124,74 @@ impl VoiceClip {
     }
 }
 
+/// Who is speaking decides who may interrupt whom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum VoicePriority {
+    /// Jokes and reactions. The line being spoken finishes; the newest one waits behind it.
+    Chatter,
+    /// "Teach T-Rex!" questions and feedback. These cut in at once and cannot be
+    /// talked over, so a volcano rumble never swallows half a maths question.
+    Lesson,
+}
+
+/// Voice lines waiting for the mixer, plus what the mixer is doing with them.
+struct VoiceQueue {
+    clips: VecDeque<Vec<f32>>,
+    priority: VoicePriority,
+    /// The mixer is in the middle of a clip from the current request.
+    playing: bool,
+    /// The mixer should fade out the clip it is playing and move on.
+    cut_current: bool,
+}
+
+impl VoiceQueue {
+    fn new() -> Self {
+        Self {
+            clips: VecDeque::new(),
+            priority: VoicePriority::Chatter,
+            playing: false,
+            cut_current: false,
+        }
+    }
+
+    /// Would a request at this priority be spoken, or dropped?
+    fn accepts(&self, priority: VoicePriority) -> bool {
+        let active = self.playing || !self.clips.is_empty();
+        !active || priority >= self.priority
+    }
+
+    /// Replace whatever is waiting with `clips`. Returns false if something more
+    /// important is still being said, in which case nothing changes.
+    fn submit(&mut self, priority: VoicePriority, clips: Vec<Vec<f32>>) -> bool {
+        if !self.accepts(priority) {
+            return false;
+        }
+        self.clips = clips.into();
+        self.priority = priority;
+        if priority == VoicePriority::Lesson && self.playing {
+            self.cut_current = true;
+        }
+        true
+    }
+
+    /// Mixer: the next clip to play, if any.
+    fn next_clip(&mut self) -> Option<Vec<f32>> {
+        let next = self.clips.pop_front();
+        self.playing = next.is_some();
+        next
+    }
+
+    /// Mixer: the clip it was playing has ended (or finished fading out).
+    fn clip_done(&mut self) {
+        self.playing = false;
+    }
+
+    /// Mixer: was it asked to cut the current clip? Clears the request.
+    fn take_cut(&mut self) -> bool {
+        std::mem::take(&mut self.cut_current)
+    }
+}
+
 struct ActiveSample {
     samples: Vec<f32>, // mono 44.1kHz
     cursor: usize,
@@ -126,7 +201,7 @@ struct ActiveSample {
 struct SharedAudio {
     muted: AtomicBool,
     sfx_queue: Mutex<Vec<ActiveSample>>,
-    voice_queue: Mutex<VecDeque<Vec<f32>>>,
+    voice: Mutex<VoiceQueue>,
     voices_dir: PathBuf,
     lang: Mutex<String>,
 }
@@ -148,7 +223,7 @@ impl DinoSound {
         let shared = Arc::new(SharedAudio {
             muted: AtomicBool::new(false),
             sfx_queue: Mutex::new(Vec::new()),
-            voice_queue: Mutex::new(VecDeque::new()),
+            voice: Mutex::new(VoiceQueue::new()),
             voices_dir: assets_dir.join("voices"),
             lang: Mutex::new("en".to_string()),
         });
@@ -191,14 +266,33 @@ impl DinoSound {
         }
     }
 
-    /// Play a single spoken dinosaur voice line (interrupts any stale queued speech cleanly).
-    pub fn play_voice(&self, clip: VoiceClip) {
-        self.play_voice_sequence(&[clip]);
+    /// Is a voice line being spoken, or about to be?
+    pub fn is_speaking(&self) -> bool {
+        self.shared
+            .voice
+            .lock()
+            .is_ok_and(|vq| vq.playing || !vq.clips.is_empty())
     }
 
-    /// Speak a dynamic sequence of clips back-to-back (used for spoken UK Year 1 math questions!).
-    pub fn play_voice_sequence(&self, clips: &[VoiceClip]) {
+    /// Speak a dinosaur joke or reaction. If another one is mid-sentence it finishes first;
+    /// if a lesson is being spoken, this line is skipped.
+    pub fn play_voice(&self, clip: VoiceClip) {
+        self.speak(VoicePriority::Chatter, &[clip]);
+    }
+
+    /// Speak "Teach T-Rex!" audio: a question built from several clips back-to-back, or the
+    /// feedback to an answer. It starts at once (fading out whatever was being said) and
+    /// nothing but another lesson line can interrupt it.
+    pub fn play_lesson(&self, clips: &[VoiceClip]) {
+        self.speak(VoicePriority::Lesson, clips);
+    }
+
+    fn speak(&self, priority: VoicePriority, clips: &[VoiceClip]) {
         if self.shared.muted.load(Ordering::Relaxed) {
+            return;
+        }
+        // Don't decode a line that would only be dropped.
+        if !self.shared.voice.lock().is_ok_and(|vq| vq.accepts(priority)) {
             return;
         }
         let lang = self
@@ -219,11 +313,8 @@ impl DinoSound {
         if decoded.is_empty() {
             return;
         }
-        if let Ok(mut vq) = self.shared.voice_queue.lock() {
-            vq.clear();
-            for pcm in decoded {
-                vq.push_back(pcm);
-            }
+        if let Ok(mut vq) = self.shared.voice.lock() {
+            vq.submit(priority, decoded);
         }
     }
 }
@@ -479,61 +570,76 @@ fn command_exists(cmd: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// The command-line players we can pipe raw 44.1 kHz stereo into, in order of preference.
+/// Each is asked for a short buffer; the defaults add up to half a second of delay.
+#[cfg(target_os = "linux")]
+const LINUX_SINKS: [(&str, &[&str]); 3] = [
+    (
+        "pw-cat",
+        &[
+            "--playback",
+            "--media-category",
+            "Playback",
+            "--rate",
+            "44100",
+            "--channels",
+            "2",
+            "--format",
+            "s16",
+            "--latency",
+            "40ms",
+            "-",
+        ],
+    ),
+    (
+        "pacat",
+        &[
+            "--playback",
+            "--client-name=Dino Island",
+            "--rate=44100",
+            "--channels=2",
+            "--format=s16le",
+            "--latency-msec=60",
+        ],
+    ),
+    (
+        "aplay",
+        &["-q", "-f", "S16_LE", "-c", "2", "-r", "44100", "--buffer-time=80000", "-"],
+    ),
+];
+
+/// Start the first available player. Set `DINO_ISLAND_AUDIO_SINK` to `pw-cat`, `pacat` or
+/// `aplay` to force one, e.g. on a machine where PipeWire is installed but PulseAudio owns
+/// the speakers.
 #[cfg(target_os = "linux")]
 fn spawn_linux_sink() -> Option<Child> {
-    if command_exists("pw-cat") {
-        if let Ok(c) = Command::new("pw-cat")
-            .args([
-                "--playback",
-                "--media-category",
-                "Playback",
-                "--rate",
-                "44100",
-                "--channels",
-                "2",
-                "--format",
-                "s16",
-                "--latency",
-                "80ms",
-                "-",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            return Some(c);
+    let forced = std::env::var("DINO_ISLAND_AUDIO_SINK").ok();
+    for (cmd, args) in LINUX_SINKS {
+        if forced.as_deref().is_some_and(|f| f != cmd) || !command_exists(cmd) {
+            continue;
         }
-    }
-    if command_exists("pacat") {
-        if let Ok(c) = Command::new("pacat")
-            .args([
-                "--playback",
-                "--client-name=Dino Island",
-                "--rate=44100",
-                "--channels=2",
-                "--format=s16le",
-            ])
+        if let Ok(child) = Command::new(cmd)
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
         {
-            return Some(c);
-        }
-    }
-    if command_exists("aplay") {
-        if let Ok(c) = Command::new("aplay")
-            .args(["-q", "-f", "S16_LE", "-c", "2", "-r", "44100", "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            return Some(c);
+            return Some(child);
         }
     }
     None
+}
+
+/// Bytes written to the sink's pipe that it has not read yet.
+#[cfg(target_os = "linux")]
+fn queued_bytes(pipe: &std::process::ChildStdin) -> Option<usize> {
+    use std::os::fd::AsRawFd;
+    let mut queued: libc::c_int = 0;
+    // SAFETY: FIONREAD writes one c_int through the pointer, and the fd is open for as
+    // long as `pipe` is borrowed.
+    let rc = unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONREAD, &mut queued) };
+    (rc == 0).then_some(queued.max(0) as usize)
 }
 
 #[cfg(target_os = "linux")]
@@ -547,6 +653,8 @@ fn run_linux_mixer(shared: Arc<SharedAudio>, stop: Arc<AtomicBool>) {
     };
 
     let mut cur_voice: Option<(Vec<f32>, usize)> = None;
+    // Counts down while a cut-off voice line fades out.
+    let mut voice_fade_left: Option<usize> = None;
     let mut voice_gap_samples: usize = 0;
     let mut pcm_bytes = vec![0u8; CHUNK_FRAMES * 4];
     let mut breeze_lp = 0.0_f32;
@@ -554,16 +662,26 @@ fn run_linux_mixer(shared: Arc<SharedAudio>, stop: Arc<AtomicBool>) {
     let mut sample_clock: u64 = 0;
 
     while !stop.load(Ordering::Relaxed) {
+        // Stay only a little ahead of the speakers: wait for the sink to play what it
+        // already has before mixing more, so new sounds are heard almost immediately.
+        if queued_bytes(&stdin).is_some_and(|q| q > MAX_QUEUED_BYTES) {
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        }
+
         let muted = shared.muted.load(Ordering::Relaxed);
 
-        // Pull next queued voice clip if idle
-        if cur_voice.is_none() && voice_gap_samples == 0 {
-            if let Ok(mut vq) = shared.voice_queue.lock() {
-                if let Some(next) = vq.pop_front() {
-                    cur_voice = Some((next, 0));
-                }
+        if let Ok(mut vq) = shared.voice.lock() {
+            // A lesson line wants the floor: fade out whatever is being said.
+            if vq.take_cut() && cur_voice.is_some() && voice_fade_left.is_none() {
+                voice_fade_left = Some(VOICE_FADE_SAMPLES);
+            }
+            // Pull next queued voice clip if idle
+            if cur_voice.is_none() && voice_gap_samples == 0 {
+                cur_voice = vq.next_clip().map(|pcm| (pcm, 0));
             }
         }
+        let mut voice_clip_ended = false;
 
         let mut active_sfx = shared.sfx_queue.lock().ok();
         let voice_playing = cur_voice.is_some();
@@ -594,11 +712,20 @@ fn run_linux_mixer(shared: Arc<SharedAudio>, stop: Arc<AtomicBool>) {
                 if voice_gap_samples > 0 {
                     voice_gap_samples -= 1;
                 } else if let Some((ref buf, ref mut pos)) = cur_voice {
-                    if *pos < buf.len() {
-                        mix += buf[*pos] * 0.82;
+                    let fade = match voice_fade_left {
+                        Some(left) => left as f32 / VOICE_FADE_SAMPLES as f32,
+                        None => 1.0,
+                    };
+                    if *pos < buf.len() && fade > 0.0 {
+                        mix += buf[*pos] * 0.82 * fade;
                         *pos += 1;
+                        if let Some(ref mut left) = voice_fade_left {
+                            *left -= 1;
+                        }
                     } else {
                         cur_voice = None;
+                        voice_fade_left = None;
+                        voice_clip_ended = true;
                         voice_gap_samples = (SAMPLE_RATE as usize) / 14; // crisp natural pause between chained math words!
                     }
                 }
@@ -619,6 +746,11 @@ fn run_linux_mixer(shared: Arc<SharedAudio>, stop: Arc<AtomicBool>) {
             sfx_list.retain(|s| s.cursor < s.samples.len());
         }
         drop(active_sfx);
+        if voice_clip_ended {
+            if let Ok(mut vq) = shared.voice.lock() {
+                vq.clip_done();
+            }
+        }
 
         if stdin.write_all(&pcm_bytes).is_err() {
             break;
@@ -629,4 +761,78 @@ fn run_linux_mixer(shared: Arc<SharedAudio>, stop: Arc<AtomicBool>) {
     let _ = child.kill();
     let _ = child.wait();
     std::thread::sleep(Duration::from_millis(10));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clip() -> Vec<f32> {
+        vec![0.0; 8]
+    }
+
+    #[test]
+    fn chatter_cannot_talk_over_a_lesson() {
+        let mut vq = VoiceQueue::new();
+        // A five-clip maths question; the mixer has started on the first clip.
+        assert!(vq.submit(VoicePriority::Lesson, vec![clip(); 5]));
+        assert!(vq.next_clip().is_some());
+
+        // Mount Boom rumbles mid-question: the line is dropped, the question is intact.
+        assert!(!vq.submit(VoicePriority::Chatter, vec![clip()]));
+        assert_eq!(vq.clips.len(), 4);
+        assert!(!vq.take_cut());
+
+        // Still protected in the pause between two clips of the question...
+        vq.clip_done();
+        assert!(!vq.accepts(VoicePriority::Chatter));
+
+        // ...and while its very last word is being spoken.
+        for _ in 0..4 {
+            vq.clip_done();
+            assert!(vq.next_clip().is_some());
+        }
+        assert!(vq.clips.is_empty());
+        assert!(!vq.accepts(VoicePriority::Chatter));
+    }
+
+    #[test]
+    fn chatter_resumes_once_the_lesson_has_been_spoken() {
+        let mut vq = VoiceQueue::new();
+        assert!(vq.submit(VoicePriority::Lesson, vec![clip()]));
+        assert!(vq.next_clip().is_some());
+        vq.clip_done();
+        assert!(vq.next_clip().is_none());
+
+        assert!(vq.submit(VoicePriority::Chatter, vec![clip()]));
+        assert_eq!(vq.priority, VoicePriority::Chatter);
+    }
+
+    #[test]
+    fn lesson_cuts_in_on_chatter_and_on_an_earlier_lesson_line() {
+        let mut vq = VoiceQueue::new();
+        assert!(vq.submit(VoicePriority::Chatter, vec![clip()]));
+        assert!(vq.next_clip().is_some());
+
+        // The question starts: the joke being told is faded out.
+        assert!(vq.submit(VoicePriority::Lesson, vec![clip(); 4]));
+        assert!(vq.take_cut());
+        assert!(vq.next_clip().is_some());
+
+        // The answer comes before the question is finished: feedback replaces the rest.
+        assert!(vq.submit(VoicePriority::Lesson, vec![clip()]));
+        assert_eq!(vq.clips.len(), 1);
+        assert!(vq.take_cut());
+    }
+
+    #[test]
+    fn newest_chatter_waits_for_the_current_line_to_finish() {
+        let mut vq = VoiceQueue::new();
+        assert!(vq.submit(VoicePriority::Chatter, vec![clip()]));
+        assert!(vq.next_clip().is_some());
+        assert!(vq.submit(VoicePriority::Chatter, vec![clip()]));
+        assert!(vq.submit(VoicePriority::Chatter, vec![clip()]));
+        assert_eq!(vq.clips.len(), 1);
+        assert!(!vq.take_cut());
+    }
 }

@@ -1,4 +1,4 @@
-# Dino Island (`v0.1.0`)
+# Dino Island (`v0.2.0`)
 
 A bright, joyful, kid-friendly **3D prehistoric dinosaur playground** built in **Rust** with **Bevy 0.19** and **egui**, designed to run smoothly on Linux (including older ThinkPads running Linux Mint) with zero menus to manage and zero stressful "game over" loops.
 
@@ -6,7 +6,7 @@ Stomp around a lush tropical dinosaur island, trigger erupting volcanoes, fly hi
 
 ---
 
-## Screenshots (In-Game v0.1.0)
+## Screenshots (In-Game v0.2.0)
 
 ### T-Rex & Prehistoric Friends on Dino Island
 ![T-Rex Overview](assets/screenshots/01_trex_overview.png)
@@ -99,7 +99,26 @@ Kids can play with **keyboard**, **mouse/trackpad**, or **both together**!
 ---
 
 ## Regenerating Voice Clips (Optional)
-Voice clips in `assets/voices/en/` are already pre-generated and committed. To customize or add lines locally using Kokoro-82M + `ffmpeg`:
+Voice clips in `assets/voices/en/` are already pre-generated and committed, so the game never needs a speech engine or the internet. The lines, and which voice plays each dinosaur, live in `scripts/voice_lines.py`. Two engines can render them:
+
+- **ElevenLabs** (what the bundled clips use): expressive voices, needs an API key in the environment and `ffmpeg`.
+- **Kokoro-82M**: free and fully local, needs the `kokoro` Python package and `ffmpeg`.
+
 ```bash
-python scripts/generate_voices.py
+ELEVENLABS_API_KEY=... python scripts/generate_voices.py --engine elevenlabs            # all clips
+ELEVENLABS_API_KEY=... python scripts/generate_voices.py --engine elevenlabs roar_fun   # only the clips you name
+python scripts/generate_voices.py --engine kokoro                                       # the offline alternative
 ```
+Render all of one dinosaur's lines with the same engine, or its voice changes mid-game. To try a different ElevenLabs voice without touching the bundled clips, add `--cast trex=<voice id> --out-dir /tmp/audition`; `--take 2` re-rolls a line you don't like.
+
+Every clip is levelled to the same loudness (-19 LUFS), so no line jumps out. Spell a line the way it should be *said*: Kokoro in particular reads stretched spellings such as "Roooaaar" letter by letter. To check the result, `scripts/verify_voices.py` (needs `faster-whisper`) transcribes each clip, compares it with its text and measures its loudness:
+```bash
+python scripts/verify_voices.py
+```
+
+---
+
+## Settings & Troubleshooting
+
+- **Glow effects:** the soft glow around lava, sparks and treasure can be switched off in the **Dad** panel if the game feels slow on an older laptop. The choice is remembered in `~/.config/dino-island/settings.json`. `DINO_ISLAND_GLOW=0` (or `=1`) overrides it for one run.
+- **No sound:** the game plays through the first of `pw-cat`, `pacat` or `aplay` it finds. If PipeWire is installed but PulseAudio owns the speakers, force another one with `DINO_ISLAND_AUDIO_SINK=pacat` (or `aplay`, `pw-cat`).

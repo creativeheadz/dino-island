@@ -1,6 +1,6 @@
 [package]
 name = "dino_island"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 authors = ["Andrei"]
@@ -32,6 +32,10 @@ bevy = { version = "0.19.0", default-features = false, features = [
     "picking",
 ] }
 bevy_egui = "0.42.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Asks the audio pipe how much sound is still queued, to keep playback latency low.
+libc = "0.2"
 
 [profile.dev]
 opt-level = 1

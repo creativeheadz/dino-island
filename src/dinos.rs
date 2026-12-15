@@ -1796,7 +1796,7 @@ pub fn update_player_dino(
                     }
                 }
                 state.popup(p_tf.translation + Vec3::Y * 5.8, "MEGA STOMP!!", [200, 145, 255]);
-                state.say("Brachiosaurus", "Mmm, the top leaves are always the tastiest!", 3.6);
+                state.say("Brachiosaurus", "Yum! The top leaves are always the tastiest!", 3.6);
                 sound.play_voice(VoiceClip::TallSnack);
             }
 

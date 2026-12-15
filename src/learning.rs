@@ -84,7 +84,7 @@ impl LearningState {
             format!("T-Rex wants to learn! {}", challenge.prompt_text),
             6.0,
         );
-        sound.play_voice_sequence(&seq);
+        sound.play_lesson(&seq);
         self.active_challenge = Some(challenge);
     }
 
@@ -98,9 +98,9 @@ impl LearningState {
             state.tummy = 100.0;
             sound.play_sfx(SoundFx::Sparkle);
             if self.questions_solved % 2 == 1 {
-                sound.play_voice(VoiceClip::TeachCorrect1);
+                sound.play_lesson(&[VoiceClip::TeachCorrect1]);
             } else {
-                sound.play_voice(VoiceClip::TeachCorrect2);
+                sound.play_lesson(&[VoiceClip::TeachCorrect2]);
             }
             if let Some(hat) = state.unlock_next_hat() {
                 state.say(
@@ -126,13 +126,13 @@ impl LearningState {
                     format!("Ooh, {} is a little too small! Try counting the melons!", picked),
                     false,
                 ));
-                sound.play_voice(VoiceClip::TeachTryAgain1);
+                sound.play_lesson(&[VoiceClip::TeachTryAgain1]);
             } else {
                 ch.feedback = Some((
                     format!("Almost! {} is a bit too big! Have another go!", picked),
                     false,
                 ));
-                sound.play_voice(VoiceClip::TeachTryAgain2);
+                sound.play_lesson(&[VoiceClip::TeachTryAgain2]);
             }
         }
     }

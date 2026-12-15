@@ -1,7 +1,7 @@
 use crate::audio::{DinoSound, SoundFx, VoiceClip};
 use crate::dinos::PlayerDino;
 use crate::learning::{LanguageMode, LearningState, MathDifficulty};
-use crate::state::{CameraMode, CameraRig, GameState, PlayableDino};
+use crate::state::{CameraMode, CameraRig, GameSettings, GameState, PlayableDino};
 use crate::volcano::{VolcanoPhase, VolcanoState};
 use crate::world::{Biome, IslandWorld, MAP_SIZE};
 use crate::world_render::{PickupKind, WorldPickup};
@@ -21,6 +21,7 @@ pub fn draw_dino_hud(
     mut rig: ResMut<CameraRig>,
     mut sound: ResMut<DinoSound>,
     mut learning: ResMut<LearningState>,
+    mut settings: ResMut<GameSettings>,
     player_q: Query<(&Transform, &PlayerDino)>,
     pickups_q: Query<&WorldPickup>,
     cam_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
@@ -559,6 +560,16 @@ pub fn draw_dino_hud(
                         "English + Playful German Words (Coming in Phase 2!)",
                     );
                     ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Graphics").strong().size(15.5));
+                    let mut glow = settings.glow_effects;
+                    if ui
+                        .checkbox(&mut glow, "Glow effects (turn off if the game feels slow)")
+                        .changed()
+                    {
+                        settings.glow_effects = glow;
+                        settings.save();
+                    }
+                    ui.add_space(8.0);
                     ui.label(format!("Questions taught to T-Rex so far: {}", learning.questions_solved));
                     ui.add_space(8.0);
                     if ui.button(egui::RichText::new("Done").strong().size(15.0)).clicked() {
@@ -697,7 +708,7 @@ pub fn draw_dino_hud(
 
     if repeat_voice {
         if let Some(ref ch) = learning.active_challenge {
-            sound.play_voice_sequence(&ch.voice_seq);
+            sound.play_lesson(&ch.voice_seq);
         }
     }
     if let Some(ans) = picked_choice {

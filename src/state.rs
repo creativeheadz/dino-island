@@ -344,3 +344,50 @@ pub struct AssetBank {
     pub mat_bubble: Handle<StandardMaterial>,
     pub mat_confetti: Vec<Handle<StandardMaterial>>,
 }
+
+/// Choices that should survive between play sessions, kept in a small JSON file
+/// (`~/.config/dino-island/settings.json`).
+#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameSettings {
+    /// Soft glow around lava, sparks and treasure. It costs some graphics power, so the
+    /// Dad panel can switch it off on an older laptop.
+    pub glow_effects: bool,
+}
+
+impl Default for GameSettings {
+    fn default() -> Self {
+        Self { glow_effects: true }
+    }
+}
+
+impl GameSettings {
+    fn file_path() -> Option<PathBuf> {
+        let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+        Some(config_dir.join("dino-island").join("settings.json"))
+    }
+
+    /// The saved settings, or the defaults if there are none yet (or they can't be read).
+    pub fn load() -> Self {
+        Self::file_path()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
+    }
+
+    /// Best effort: a read-only home directory just means the choice lasts for this session.
+    pub fn save(&self) {
+        let Some(path) = Self::file_path() else {
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(path, json);
+        }
+    }
+}

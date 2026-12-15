@@ -2269,11 +2269,12 @@ dependencies = [
 
 [[package]]
 name = "dino_island"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bevy",
  "bevy_egui",
  "lewton",
+ "libc",
  "rand 0.8.8",
  "serde",
  "serde_json",
